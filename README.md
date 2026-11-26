@@ -4,7 +4,7 @@
 
 Every `RegisterNetEvent` and server callback on a FiveM server can be fired by any player, with any values. OG Lint reads your server Lua and follows those values into the places that hurt: money, items, jobs, SQL, console commands and other players. It underlines the exact line and tells you, in plain words, how a cheater would abuse it.
 
-![Problems underlined in the editor, with a Fix button above each line](media/editor.jpg)
+![Problems underlined in the editor, with a Fix button above each line](editor.jpg)
 
 ## What it catches
 
@@ -23,7 +23,7 @@ Every `RegisterNetEvent` and server callback on a FiveM server can be fired by a
 
 It understands QBCore, Qbox, ESX and ox (`lib.callback`), follows values through local helper functions, and recognises real checks: whitelists like `Config.Items[item]`, upper limits, balance checks, `math.min`, distance checks against the real ped position, and permission or job checks.
 
-![Whole server scan report](media/report.jpg)
+![Whole server scan report](report.jpg)
 
 ## How to use it
 
