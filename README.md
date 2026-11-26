@@ -1,8 +1,8 @@
 # OG Lint
 
-**Find the server events cheaters use, before they do.**
+**Find unsafe server events before players find them.**
 
-Every `RegisterNetEvent` and server callback on a FiveM server can be fired by any player, with any values. OG Lint reads your server Lua and follows those values into the places that hurt: money, items, jobs, SQL, console commands and other players. It underlines the exact line and tells you, in plain words, how a cheater would abuse it.
+Every `RegisterNetEvent` and server callback on a FiveM server can be fired by any player, with any values. OG Lint reads your server Lua and follows those values into the places that hurt: money, items, jobs, SQL, console commands and other players. It underlines the exact line and tells you, in plain words, how a player could abuse it.
 
 ![Problems underlined in the editor, with a Fix button above each line](editor.jpg)
 
@@ -13,7 +13,7 @@ Every `RegisterNetEvent` and server callback on a FiveM server can be fired by a
 | Client decides the money amount | `AddMoney('cash', amount * price)` where `price` comes from the client |
 | Client decides the item or its amount | `AddItem(src, item, count)` with no server-side list |
 | Client decides the job or gang | `SetJob(job, grade)` straight from the event |
-| SQL injection | `"SELECT ... WHERE name = '" .. name .. "'"` |
+| Unsafe SQL | `"SELECT ... WHERE name = '" .. name .. "'"` |
 | Commands or code from the client | `ExecuteCommand(...)`, `load(...)` built from event data |
 | Client chooses which server event runs | `TriggerEvent(eventName, ...)` |
 | Rewards with no checks at all | pay or give items with nothing checked first, so it can be fired in a loop |
@@ -30,7 +30,7 @@ It understands QBCore, Qbox, ESX and ox (`lib.callback`), follows values through
 1. Open your server's `resources` folder (or one resource) in VS Code.
 2. Open any server Lua file. Problems are underlined as you type and listed in the Problems panel.
 3. Click **Fix** above the underlined line to repair it in one click, or press `Alt+Enter` on the line.
-4. Run **OG Lint: Scan whole server for exploits** from the Command Palette (`Ctrl+Shift+P`), or click the shield in the status bar, to check every resource at once. Click a finding in the report to jump to it.
+4. Run **OG Lint: Scan whole server** from the Command Palette (`Ctrl+Shift+P`), or click the shield in the status bar, to check every resource at once. Click a finding in the report to jump to it.
 
 Only files listed as `server_script` or `shared_script` in `fxmanifest.lua` are checked. Client files are skipped.
 
@@ -47,7 +47,7 @@ A **Fix** and an **Ignore** button appear above every problem line. The same fix
 | Setting | Default | |
 | --- | --- | --- |
 | `oglint.enable` | `true` | Check files while you type |
-| `oglint.minimumSeverity` | `warning` | Set to `error` to see exploits only |
+| `oglint.minimumSeverity` | `warning` | Set to `error` to see critical issues only |
 | `oglint.showFixButtons` | `true` | Show Fix and Ignore buttons above problem lines |
 | `oglint.lintUnlistedFiles` | `false` | Also check Lua files no manifest lists |
 | `oglint.defaultMaxAmount` | `1000` | Upper limit used by the range fix |
