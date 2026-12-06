@@ -57,3 +57,22 @@ A **Fix** and an **Ignore** button appear above every problem line. The same fix
 OG Lint reads code, it never runs it, so treat each finding as a lead to check and a clean scan as a good sign, not a guarantee. Escrow-encrypted files cannot be read and are skipped.
 
 Made by OG. X: [@im__og](https://x.com/im__og)
+
+## Install
+
+OG Lint is not on the VS Code Marketplace yet. To try it:
+
+1. Download `oglint-0.1.5.vsix` from the [Releases](https://github.com/im-og/oglint/releases) page.
+2. In VS Code open Extensions, click the `...` menu, then **Install from VSIX**.
+3. Open a FiveM server folder. OG Lint starts on any `.lua` file.
+
+## Build from source
+
+```
+npm install
+npm run build
+```
+
+## License
+
+MIT
