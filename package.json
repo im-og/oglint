@@ -1,0 +1,100 @@
+{
+  "name": "oglint",
+  "displayName": "OG Lint",
+  "description": "Checks FiveM server Lua as you type: flags client-controlled money, items, jobs, SQL and commands in server events.",
+  "version": "0.1.5",
+  "publisher": "imog",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "keywords": [
+    "fivem",
+    "lua",
+    "qbcore",
+    "esx",
+    "qbox",
+    "linter",
+    "code review"
+  ],
+  "main": "dist/extension.js",
+  "activationEvents": [
+    "onLanguage:lua",
+    "workspaceContains:**/fxmanifest.lua"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "oglint.scanWorkspace",
+        "title": "Scan whole server",
+        "category": "OG Lint"
+      },
+      {
+        "command": "oglint.fixAtCursor",
+        "title": "Fix the problem on this line",
+        "category": "OG Lint"
+      }
+    ],
+    "configuration": {
+      "title": "OG Lint",
+      "properties": {
+        "oglint.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check server Lua files while you type."
+        },
+        "oglint.minimumSeverity": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "error"
+          ],
+          "default": "warning",
+          "description": "Show risks and critical issues, or critical issues only."
+        },
+        "oglint.lintUnlistedFiles": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also check Lua files that no fxmanifest lists as server or shared scripts."
+        },
+        "oglint.defaultMaxAmount": {
+          "type": "number",
+          "default": 1000,
+          "description": "Upper limit used by the 'reject bad values' quick fix."
+        },
+        "oglint.showFixButtons": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Fix and Ignore buttons above each problem line."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "oglint.fixAtCursor",
+        "key": "alt+enter",
+        "when": "editorTextFocus && editorLangId == lua"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.85",
+    "esbuild": "^0.28.2",
+    "luaparse": "^0.3.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/im-og/oglint"
+  },
+  "homepage": "https://github.com/im-og/oglint#readme",
+  "bugs": {
+    "url": "https://github.com/im-og/oglint/issues"
+  }
+}

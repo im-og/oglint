@@ -1,0 +1,6 @@
+src/**
+node_modules/**
+manifests.json
+*.zip
+*.html
+*.txt
