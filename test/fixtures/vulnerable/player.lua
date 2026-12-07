@@ -1,0 +1,5 @@
+local QBCore = exports['qb-core']:GetCoreObject()
+RegisterNetEvent('fine:server:charge', function(targetId, amount)
+    local Target = QBCore.Functions.GetPlayer(targetId)
+    Target.Functions.RemoveMoney('bank', 500)
+end)

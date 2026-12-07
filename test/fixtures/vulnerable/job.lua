@@ -1,0 +1,5 @@
+local QBCore = exports['qb-core']:GetCoreObject()
+RegisterNetEvent('jobs:server:set', function(job, grade)
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.SetJob(job, grade)
+end)

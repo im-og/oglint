@@ -1,0 +1,5 @@
+local QBCore = exports['qb-core']:GetCoreObject()
+RegisterNetEvent('shop:server:sell', function(amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.AddMoney('cash', amount)
+end)

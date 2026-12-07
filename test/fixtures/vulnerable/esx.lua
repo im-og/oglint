@@ -1,0 +1,5 @@
+ESX = exports['es_extended']:getSharedObject()
+RegisterNetEvent('esx_shop:pay', function(amount)
+    local xPlayer = ESX.GetPlayerFromId(source)
+    xPlayer.addMoney(amount)
+end)

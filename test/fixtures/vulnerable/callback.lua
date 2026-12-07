@@ -1,0 +1,6 @@
+local QBCore = exports['qb-core']:GetCoreObject()
+QBCore.Functions.CreateCallback('bank:server:withdraw', function(source, cb, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.AddMoney('cash', amount)
+    cb(true)
+end)

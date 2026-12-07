@@ -1,0 +1,5 @@
+local QBCore = exports['qb-core']:GetCoreObject()
+RegisterNetEvent('loot:server:give', function(item, count)
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.AddItem(item, count)
+end)

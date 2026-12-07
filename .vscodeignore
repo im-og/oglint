@@ -4,3 +4,5 @@ manifests.json
 *.zip
 *.html
 *.txt
+test/**
+.github/**

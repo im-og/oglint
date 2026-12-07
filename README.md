@@ -73,6 +73,14 @@ npm install
 npm run build
 ```
 
+## Tests
+
+```
+npm test
+```
+
+`test/fixtures/vulnerable` holds one small Lua file per rule, and each must be flagged on the right line. `test/fixtures/safe` holds code that is written correctly (server-side prices, whitelists, placeholders, permission checks, `-- oglint-ignore`), and none of it may be flagged. Tests also run on every push through GitHub Actions.
+
 ## License
 
 MIT

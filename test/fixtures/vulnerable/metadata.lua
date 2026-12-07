@@ -1,0 +1,5 @@
+local QBCore = exports['qb-core']:GetCoreObject()
+RegisterNetEvent('meta:server:set', function(key, value)
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.SetMetaData(key, value)
+end)
