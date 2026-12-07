@@ -1,7 +1,7 @@
 {
   "name": "oglint",
   "displayName": "OG Lint",
-  "description": "Checks FiveM server Lua as you type: flags client-controlled money, items, jobs, SQL and commands in server events.",
+  "description": "Static analysis for FiveM server-side Lua: checks event handlers for values that are not validated on the server.",
   "version": "0.1.5",
   "publisher": "imog",
   "license": "MIT",
@@ -15,11 +15,8 @@
   "keywords": [
     "fivem",
     "lua",
-    "qbcore",
-    "esx",
-    "qbox",
     "linter",
-    "code review"
+    "static analysis"
   ],
   "main": "dist/extension.js",
   "activationEvents": [
@@ -82,7 +79,7 @@
     ]
   },
   "scripts": {
-    "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
+    "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --minify --outfile=dist/extension.js",
     "test": "node --test test/analyzer.test.js"
   },
   "devDependencies": {
