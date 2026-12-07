@@ -30,6 +30,8 @@ const VULNERABLE = {
   'esx.lua': ['money-from-client', 4],
   'ox.lua': ['item-from-client', 2],
   'helper.lua': ['money-from-client', 4],
+  'whitelist_free.lua': ['unguarded-reward', 7],
+  'reward_player_check.lua': ['unguarded-reward', 5],
 };
 
 test('every fixture file has an expectation', () => {

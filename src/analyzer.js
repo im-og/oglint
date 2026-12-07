@@ -16,7 +16,7 @@ const RULES = {
   'metadata-from-client': { sev: 'warning', title: 'Client writes player metadata' },
   'client-picks-player': { sev: 'warning', title: 'Client picks which player gets hit' },
   'client-picks-entity': { sev: 'warning', title: 'Client picks which entity is deleted' },
-  'unguarded-reward': { sev: 'warning', title: 'Reward with no checks at all' },
+  'unguarded-reward': { sev: 'warning', title: 'Free reward with no cost or cooldown' },
   'client-coords-check': { sev: 'warning', title: 'Distance check trusts client coords' },
 };
 
@@ -244,7 +244,7 @@ function analyzeSource(text, file, opts = {}) {
   function cond(c, ctx, st) {
     expr(c, ctx, st);
     curCtx = ctx;
-    if (!trivialCond(c)) ctx.flags.guard = true;
+    if (!trivialCond(c) && !inputOnly(c, ctx)) ctx.flags.guard = true;
     walkExpr(c, n => {
       if (n.type === 'Identifier' && !n._member && ctx.lookups.has(n.name)) addChecks(ctx, ctx.lookups.get(n.name), 'bound');
       if (n.type === 'BinaryExpression' && /^(==|~=|<|<=|>|>=)$/.test(n.operator)) {
@@ -300,6 +300,37 @@ function analyzeSource(text, file, opts = {}) {
       if (n.type === 'Identifier' && !n._member && ctx.ped.has(n.name)) ok = true;
     });
     return ok;
+  }
+  // A condition that only validates what the client sent (type checks, ranges, whitelist lookups)
+  // or only checks the player exists is not a real guard: it does not stop the event being fired in a loop.
+  function inputOnly(c, ctx) {
+    const atoms = [];
+    const split = x => {
+      if (x.type === 'LogicalExpression') { split(x.left); split(x.right); return; }
+      if (x.type === 'UnaryExpression' && x.operator === 'not') { split(x.argument); return; }
+      atoms.push(x);
+    };
+    split(c);
+    return atoms.every(a => {
+      if (trivialCond(a)) return true;
+      const taintedIdx = new Set();
+      walkExpr(a, n => { if (n.type === 'IndexExpression') { const k = chainKey(n.index); if (k && isT(lookup(k, ctx))) taintedIdx.add(n.base); } });
+      let server = false;
+      walkExpr(a, n => {
+        if (n.type === 'Identifier' && !n._member) {
+          if (isT(lookup(n.name, ctx))) return;
+          if (ctx.static.has(n.name) || STATIC_GLOBALS.test(n.name) || PLAYER_NAME.test(n.name)) return;
+          if ([...taintedIdx].some(b => b === n || (b.type !== 'Identifier' && rootName(b) === n.name))) return;
+          server = true;
+        }
+        if (n.type === 'CallExpression') {
+          const r = rootName(n.base);
+          if (r && STATIC_GLOBALS.test(r)) return;
+          server = true;
+        }
+      });
+      return !server;
+    });
   }
   function trivialCond(c) {
     if (isStatic(c, curCtx)) return true;
@@ -469,7 +500,7 @@ function analyzeSource(text, file, opts = {}) {
       const idx = /^(addMoney|setMoney)$/.test(fn) ? 0 + off : 1 + off;
       const v = A(idx), u = isT(v) ? unbounded(v, ctx) : [];
       if (u.length) report('money-from-client', e, ctx, st, `'${ev}' pays out an amount built from ${describe(u)}, which the client sends. Any player can send any number.`, 'Work the amount out on the server (from Config or your own table), or reject values above a real limit.');
-      else if (!ctx.flags.guard && !ctx.flags.paid && !isT(v) && !/^exports\.(qb-banking|qb-management|qb-bossmenu|esx_society)/.test(nm)) report('unguarded-reward', e, ctx, st, `'${ev}' gives money and nothing is checked before it. Anyone can fire this event in a loop.`, 'Check the player is at the job spot, has finished the task, or add a cooldown.');
+      else if (!ctx.flags.guard && !ctx.flags.paid && !/^exports\.(qb-banking|qb-management|qb-bossmenu|esx_society)/.test(nm)) report('unguarded-reward', e, ctx, st, `'${ev}' gives money for free: nothing on the server (a cost, a cooldown, the player's position or task) is checked first. Anyone can fire this event in a loop.`, 'Check the player is at the job spot, has finished the task, or add a cooldown.');
     }
     // items
     if (/^(AddItem|addInventoryItem|GiveItem|addItem|AddItemToInventory)$/.test(fn)) {
@@ -478,7 +509,7 @@ function analyzeSource(text, file, opts = {}) {
       const ui = isT(item) ? unbounded(item, ctx) : [], ua = isT(amt) ? unbounded(amt, ctx) : [];
       if (ui.length) report('item-from-client', e, ctx, st, `'${ev}' gives an item whose name comes from ${describe(ui)}. Any player can ask for any item in the game.`, 'Only accept item names that exist in a server list (e.g. if not Config.Items[item] then return end).');
       else if (ua.length) report('item-from-client', e, ctx, st, `'${ev}' gives items with an amount from ${describe(ua)}. Any player can send any amount.`, 'Cap the amount on the server, or take it from your own data.');
-      else if (!ctx.flags.guard && !ctx.flags.paid && !isT(item) && !isT(amt)) report('unguarded-reward', e, ctx, st, `'${ev}' gives an item and nothing is checked before it. Anyone can fire this event in a loop.`, 'Check distance, task state or a cooldown before giving the item.');
+      else if (!ctx.flags.guard && !ctx.flags.paid) report('unguarded-reward', e, ctx, st, `'${ev}' gives an item for free: nothing on the server (a cost, a cooldown, the player's position or task) is checked first. Anyone can fire this event in a loop.`, 'Check distance, task state or a cooldown before giving the item.');
     }
     // job / gang
     if (/^(SetJob|setJob|SetGang|setGang)$/.test(fn)) {

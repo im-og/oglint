@@ -16,7 +16,7 @@ Every `RegisterNetEvent` and server callback on a FiveM server can be fired by a
 | Unsafe SQL | `"SELECT ... WHERE name = '" .. name .. "'"` |
 | Commands or code from the client | `ExecuteCommand(...)`, `load(...)` built from event data |
 | Client chooses which server event runs | `TriggerEvent(eventName, ...)` |
-| Rewards with no checks at all | pay or give items with nothing checked first, so it can be fired in a loop |
+| Free rewards | pay or give items with no cost, cooldown, position or task check on the server, so it can be fired in a loop. Checking only what the client sent (a type check or a whitelist) does not count |
 | Fake distance checks | `#(clientCoords - shopCoords)` where the coords come from the client |
 | Client picks the player or entity | removing money from, kicking or deleting something by an id the client sends |
 | Player data written from the client | `SetMetaData(key, value)` with client values |
