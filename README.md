@@ -1,5 +1,9 @@
 # OG Lint
 
+[![tests](https://img.shields.io/github/actions/workflow/status/im-og/oglint/test.yml?branch=main&label=tests)](https://github.com/im-og/oglint/actions/workflows/test.yml)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/imog.oglint?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=imog.oglint)
+[![Open VSX](https://img.shields.io/open-vsx/v/imog/oglint?label=Open%20VSX)](https://open-vsx.org/extension/imog/oglint)
+
 **Find unsafe server events before players find them.**
 
 Every `RegisterNetEvent` and server callback on a FiveM server can be fired by any player, with any values. OG Lint reads your server Lua and follows those values into the places that hurt: money, items, jobs, SQL, console commands and other players. It underlines the exact line and tells you, in plain words, how a player could abuse it.
@@ -60,11 +64,11 @@ Made by OG. X: [@im__og](https://x.com/im__og)
 
 ## Install
 
-OG Lint is not on the VS Code Marketplace yet. To try it:
+- **VS Code:** search for **OG Lint** in the Extensions view, or install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=imog.oglint).
+- **Cursor, VSCodium and other editors that use Open VSX:** search for **OG Lint** in the Extensions view, or get it from [Open VSX](https://open-vsx.org/extension/imog/oglint).
+- **Offline:** download the `.vsix` from [Releases](https://github.com/im-og/oglint/releases), then in the Extensions view open the `...` menu and choose **Install from VSIX**.
 
-1. Download `oglint-0.1.5.vsix` from the [Releases](https://github.com/im-og/oglint/releases) page.
-2. In VS Code open Extensions, click the `...` menu, then **Install from VSIX**.
-3. Open a FiveM server folder. OG Lint starts on any `.lua` file.
+Open a FiveM server folder and OG Lint starts on any server Lua file.
 
 ## Build from source
 
