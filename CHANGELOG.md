@@ -12,6 +12,9 @@
 - `fxmanifest.lua` is checked as you type.
 - New settings: `oglint.checkSuspiciousCode` and `oglint.ignoreFiles`.
 - A trailing `**` in `fxmanifest.lua` (`'html/**'`) now matches every file below the folder, as in FiveM.
+- One problem per line: when two rules hit the same line, only the most specific is shown and its message names the other. A file loaded by `fxmanifest.lua` gets one finding.
+- Commands and SQL: a client value turned into a number with `tonumber`, `math.floor`, `math.ceil` or `math.tointeger` is no longer reported as text in a command or query.
+- Commands: a permission check that returns early (`if not IsPlayerAceAllowed(...) then return end`), or a block that only runs with the permission, now clears "Client text runs as a command or code".
 
 ## 0.1.6
 

@@ -33,25 +33,29 @@ function chainKey(node) {
 }
 
 // ---------- taint values ----------
-// A taint value: { o: Map<origin, Set<alias>>, bounded: bool, target: origin|null, entity: origin|null }
-const CLEAN = Object.freeze({ o: new Map(), bounded: false, target: null, entity: null });
-function tv() { return { o: new Map(), bounded: false, target: null, entity: null }; }
+// A taint value: { o: Map<origin, Set<alias>>, bounded: bool, target: origin|null, entity: origin|null, num: bool }
+// num: every client part went through tonumber / math.floor / math.ceil / math.tointeger, so it is a number
+// and cannot carry command or SQL text.
+const CLEAN = Object.freeze({ o: new Map(), bounded: false, target: null, entity: null, num: false });
+function tv() { return { o: new Map(), bounded: false, target: null, entity: null, num: false }; }
 function isT(v) { return v && v.o.size > 0; }
+function textT(v) { return isT(v) && !v.num; } // client value that can hold any text
 function merge(...vals) {
   const r = tv();
-  let allBounded = true, any = false;
+  let allBounded = true, any = false, allNum = true;
   for (const v of vals) {
     if (!v) continue;
-    if (v.o.size) { any = true; if (!v.bounded) allBounded = false; }
+    if (v.o.size) { any = true; if (!v.bounded) allBounded = false; if (!v.num) allNum = false; }
     for (const [k, s] of v.o) { if (!r.o.has(k)) r.o.set(k, new Set()); for (const a of s) r.o.get(k).add(a); }
     if (v.target && !r.target) r.target = v.target;
     if (v.entity && !r.entity) r.entity = v.entity;
   }
   r.bounded = any && allBounded;
+  r.num = any && allNum;
   return r;
 }
 function withAlias(v, alias) {
-  const r = tv(); r.bounded = v.bounded; r.target = v.target; r.entity = v.entity;
+  const r = tv(); r.bounded = v.bounded; r.target = v.target; r.entity = v.entity; r.num = v.num;
   for (const [k, s] of v.o) { const n = new Set(s); n.add(alias); r.o.set(k, n); }
   return r;
 }
@@ -71,6 +75,7 @@ class Ctx {
     this.static = parent ? new Set(parent.static) : new Set();
     this.ped = parent ? new Set(parent.ped) : new Set();
     this.lookups = parent ? new Map(parent.lookups) : new Map(); // local -> aliases it was looked up with
+    this.gated = parent ? parent.gated : false; // a permission check (AUTH_RX) guards the code from here on
   }
 }
 
@@ -166,11 +171,16 @@ function analyzeSource(text, file, opts = {}) {
       }
       case 'CallStatement': expr(s.expression, ctx, st); break;
       case 'IfStatement': {
+        const gate = s.clauses[0].condition ? authGate(s.clauses[0].condition) : null;
         for (const c of s.clauses) {
           if (c.condition) cond(c.condition, ctx, st);
-          const sub = new Ctx(ctx); block(c.body, sub, st);
+          const sub = new Ctx(ctx);
+          if (gate === 'allowed' && c === s.clauses[0]) sub.gated = true;
+          block(c.body, sub, st);
           for (const [k, v] of sub.vars) if (!ctx.vars.has(k)) ctx.vars.set(k, v);
         }
+        // if not IsPlayerAceAllowed(src, ...) then return end
+        if (gate === 'denied' && s.clauses.length === 1 && exits(s.clauses[0].body)) ctx.gated = true;
         break;
       }
       case 'WhileStatement': cond(s.condition, ctx, st); block(s.body, new Ctx(ctx), st); break;
@@ -192,6 +202,30 @@ function analyzeSource(text, file, opts = {}) {
       case 'FunctionDeclaration': break; // nested named function: analyzed when called
       default: break;
     }
+  }
+
+  // 'denied' when the condition is true for players without the permission (not IsPlayerAceAllowed(...), == false),
+  // 'allowed' when it is true for players with it, null when it checks no permission
+  function authGate(c) {
+    let found = null;
+    const visit = (n, neg) => {
+      if (!n || found) return;
+      if (n.type === 'UnaryExpression' && n.operator === 'not') return visit(n.argument, !neg);
+      if (n.type === 'LogicalExpression') { visit(n.left, neg); visit(n.right, neg); return; }
+      if (n.type === 'BinaryExpression' && /^(==|~=)$/.test(n.operator)) {
+        const b = [n.left, n.right].find(x => x.type === 'BooleanLiteral'), other = n.left === b ? n.right : n.left;
+        if (b) return visit(other, neg !== ((n.operator === '==') !== b.value));
+      }
+      if (n.type === 'CallExpression' && AUTH_RX.test(lastName(calleeName(n.base)))) found = neg ? 'denied' : 'allowed';
+    };
+    visit(c, false);
+    return found;
+  }
+  function exits(body) {
+    const last = body[body.length - 1];
+    if (!last) return false;
+    if (last.type === 'ReturnStatement') return true;
+    return last.type === 'CallStatement' && /^(error|CancelEvent|DropPlayer)$/.test(calleeName(last.expression.base));
   }
 
   // condition: record checks on tainted aliases + guard flags
@@ -408,6 +442,7 @@ function analyzeSource(text, file, opts = {}) {
     }
     if (ENTITY_FNS.test(fn)) { const a = args.find(isT); if (a) { const r = tv(); r.entity = [...a.o.keys()][0]; return r; } return CLEAN; }
     if (/^(min|clamp)$/.test(fn) && /math/.test(nm)) { const m = merge(...args); if (args.some(a => !isT(a))) m.bounded = true; return m; }
+    if (nm === 'tonumber' || /^math\.(floor|ceil|tointeger)$/.test(nm)) { const m = merge(...args); if (isT(m)) m.num = true; return m; }
     if (/^(tonumber|tostring|floor|ceil|abs|lower|upper|format|sub|gsub|trim|round|Round|ceil)$/.test(fn)) return merge(...args);
 
     // local function in this file: follow tainted args into it
@@ -416,7 +451,7 @@ function analyzeSource(text, file, opts = {}) {
       const sig = callee.range[0] + ':' + args.map(a => isT(a) ? 1 : 0).join('');
       if (!st.seen.has(sig)) {
         st.seen.add(sig);
-        const sub = new Ctx(); sub.checks = ctx.checks; sub.flags = ctx.flags;
+        const sub = new Ctx(); sub.checks = ctx.checks; sub.flags = ctx.flags; sub.gated = ctx.gated;
         callee.parameters.forEach((p, i) => { if (p.name && args[i] && (isT(args[i]) || args[i].target)) sub.vars.set(p.name, withAlias(args[i], p.name)); });
         block(callee.body, sub, { ...st, depth: st.depth + 1 });
         st.seen.delete(sig);
@@ -432,6 +467,7 @@ function analyzeSource(text, file, opts = {}) {
     if (ignored(line)) return;
     let sev = RULES[rule].sev;
     if (ctx.flags.auth && !/^(sql-unsafe|code-from-client)$/.test(rule)) return; // staff/job-gated: fine
+    if (ctx.gated && rule === 'code-from-client') return; // only players with the permission get here
     const f = { rule, sev, title: RULES[rule].title, message: msg, fix, file, line, col: col(line, node.loc.start.column), endLine: node.loc.end.line, endCol: col(node.loc.end.line, node.loc.end.column), event: st.h.event, fnLine: st.h.fnLine };
     const dup = findings.find(x => x.rule === rule && x.line === f.line && x.file === file);
     if (dup) return;
@@ -478,7 +514,7 @@ function analyzeSource(text, file, opts = {}) {
     }
     // code / command
     if (/^(ExecuteCommand|load|loadstring|dofile|execute|popen)$/.test(fn) && (fn !== 'execute' || nm === 'os.execute') && (fn !== 'popen' || nm === 'io.popen')) {
-      if (isT(A(0))) report('code-from-client', e, ctx, st, `'${ev}' runs text from ${describe([...A(0).o.keys()].map(o => ({ origin: o })))} as ${fn === 'ExecuteCommand' ? 'a server console command (admin rights, bans, restarts...)' : 'code'}.`, 'Never build commands or code from client data. Use a fixed command and validated numbers only.');
+      if (textT(A(0))) report('code-from-client', e, ctx, st, `'${ev}' runs text from ${describe([...A(0).o.keys()].map(o => ({ origin: o })))} as ${fn === 'ExecuteCommand' ? 'a server console command (admin rights, bans, restarts...)' : 'code'}.`, 'Never build commands or code from client data. Use a fixed command and validated numbers only.');
     }
     // trigger any event
     if (/^(TriggerEvent)$/.test(fn) && isT(A(0))) {
@@ -507,22 +543,35 @@ function analyzeSource(text, file, opts = {}) {
   function sqlConcat(q, ctx, st) {
     let bad = false;
     walkExpr(q, n => {
-      if (n.type === 'BinaryExpression' && n.operator === '..') { if (isT(expr(n.left, ctx, st)) || isT(expr(n.right, ctx, st))) bad = true; }
-      if (n.type === 'CallExpression' && /format$/.test(calleeName(n.base))) { if (n.arguments.slice(1).some(a => isT(expr(a, ctx, st)))) bad = true; }
+      if (n.type === 'BinaryExpression' && n.operator === '..') { if (textT(expr(n.left, ctx, st)) || textT(expr(n.right, ctx, st))) bad = true; }
+      if (n.type === 'CallExpression' && /format$/.test(calleeName(n.base))) { if (n.arguments.slice(1).some(a => textT(expr(a, ctx, st)))) bad = true; }
     });
     return bad;
   }
 
   // suspicious code checks (remote code, obfuscated code, shell calls, unchecked permission grants)
-  if (opts.suspicious !== false) {
-    for (const f of suspiciousLua(ast, lines, file, { netNames })) {
-      // a shell call fed by client data is already reported as code-from-client
-      if (f.rule === 'shell-or-file-access' && findings.some(x => x.rule === 'code-from-client' && x.line === f.line)) continue;
-      findings.push(f);
-    }
-  }
+  if (opts.suspicious !== false) findings.push(...suspiciousLua(ast, lines, file, { netNames }));
 
-  return { findings, handlers, error: null };
+  const kept = onePerLine(findings);
+  for (const h of handlers) h.findings = h.findings.filter(f => kept.includes(f));
+  return { findings: kept, handlers, error: null };
 }
 
-module.exports = { analyzeSource, parseManifest, RULES, preprocess };
+// Most specific first. When two rules fire on the same line only the first is kept, and its message
+// names the other, so the editor and the report show one problem per line.
+const SPECIFIC = ['remote-code-load', 'obfuscated-load', 'unchecked-admin-grant', 'code-from-client', 'sql-unsafe', 'money-from-client', 'item-from-client', 'job-from-client', 'trigger-any-event', 'shell-or-file-access', 'client-picks-entity', 'client-picks-player', 'client-coords-check', 'metadata-from-client', 'unguarded-reward'];
+const rank = r => { const i = SPECIFIC.indexOf(r); return i < 0 ? SPECIFIC.length : i; };
+function onePerLine(findings) {
+  const best = new Map();
+  for (const f of findings) {
+    const k = f.file + '\u0000' + f.line, cur = best.get(k);
+    if (!cur) { best.set(k, f); continue; }
+    const [keep, drop] = rank(f.rule) < rank(cur.rule) ? [f, cur] : [cur, f];
+    keep.message += ` Also on this line: ${drop.title.charAt(0).toLowerCase() + drop.title.slice(1)}.`;
+    best.set(k, keep);
+  }
+  const kept = new Set(best.values());
+  return findings.filter(f => kept.has(f));
+}
+
+module.exports = { analyzeSource, parseManifest, RULES, preprocess, onePerLine };

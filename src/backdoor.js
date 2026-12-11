@@ -423,7 +423,14 @@ function checkResource(dir, manifestPath, opts = {}) {
       push('lookalike-filename', rel + ' -> ' + p, { file: path.join(dir, rel), line, col, lines }, `'${rel}' loads '${p}', and that path has ${bad}.`, nameFix);
     }
   }
-  return findings;
+  // one finding per file: the misleading name (reported first) is the more specific one
+  const out = [];
+  for (const f of findings) {
+    const o = out.find(x => x.target === f.target);
+    if (!o) { out.push(f); continue; }
+    o.message += ` Also: ${f.title.charAt(0).toLowerCase() + f.title.slice(1)} (${f.message.replace(/^fxmanifest\.lua loads '[^']*', which /, '')})`;
+  }
+  return out;
 }
 
 module.exports = { SUSPICIOUS_RULES, suspiciousLua, checkResource, lookalikeReason, inspectFile };

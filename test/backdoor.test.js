@@ -176,6 +176,22 @@ test('oglint-ignore on the manifest line and oglint.ignoreFiles silence resource
   } finally { cleanup(a); cleanup(b); }
 });
 
+test('a file with a misleading name and misleading content gets one finding', () => {
+  const r = resource({ 'fxmanifest.lua': MAN("server_script 'server/notes.txt.lua'"), 'server/notes.txt.lua': 'local t = {' + '1,'.repeat(700) + '}\n' });
+  try {
+    const f = checkResource(r.dir, r.manifest);
+    assert.equal(f.length, 1);
+    assert.equal(f[0].rule, 'lookalike-filename');
+    assert.match(f[0].message, /double extension/);
+    assert.match(f[0].message, /Also: loaded file is not what it looks like \(has a single line of \d+ characters/);
+  } finally { cleanup(r); }
+});
+
+test('two different files on one manifest line keep a finding each', () => {
+  const r = resource({ 'fxmanifest.lua': MAN("files { 'html/a.png', 'html/b.png' }"), 'html/a.png': 'text', 'html/b.png': 'text' });
+  try { assert.equal(checkResource(r.dir, r.manifest).length, 2); } finally { cleanup(r); }
+});
+
 test('a clean resource has no resource findings', () => {
   const r = resource({
     'fxmanifest.lua': MAN("shared_script 'config.lua'", "server_scripts { '@oxmysql/lib/MySQL.lua', 'server/*.lua' }", "client_script 'client/main.lua'", "ui_page 'html/index.html'", "files { 'html/**' }"),
