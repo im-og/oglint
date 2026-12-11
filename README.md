@@ -27,6 +27,21 @@ Every `RegisterNetEvent` and server callback on a FiveM server can be fired by a
 
 It understands QBCore, Qbox, ESX and ox (`lib.callback`), follows values through local helper functions, and recognises real checks: whitelists like `Config.Items[item]`, upper limits, balance checks, `math.min`, distance checks against the real ped position, and permission or job checks.
 
+## Suspicious code checks
+
+OG Lint also detects suspicious remote code loading and lookalike file names in the resources you own or downloaded, so you can review them before you run them. These checks show up in the editor and in a separate section of the scan report.
+
+| Check | What it looks for |
+| --- | --- |
+| Downloaded code is run | the response of `PerformHttpRequest` passed to `load`, `loadstring` or `assert(load(...))`, also through a local helper function |
+| Hidden code is run | `load` / `loadstring` on text built with `string.char`, full of `\x..` / `\ddd` escapes, or a long encoded string |
+| Runs programs or deletes files | `os.execute`, `io.popen`, and `os.remove` on a path that is not a fixed path inside the resource |
+| Rights or rewards with no permission check | a public command (`RegisterCommand` not restricted, `QBCore.Commands.Add` with `user`, `ESX.RegisterCommand`, `lib.addCommand` without `restricted`) that grants aces, groups, admin, money or items, or a server event that grants aces, groups or admin, with no permission check first. Public commands that only chat or show something, like `/me` or `/ooc`, are not flagged |
+| Lookalike file names | file and folder names that mix in letters from another alphabet (a Cyrillic `а` in `mаin.lua`), use invisible or text-direction characters, or hide the real type with a double extension (`logo.png.lua`). The whole resource folder is checked, as well as paths in `fxmanifest.lua` and in `require` / `import` in `.js` files |
+| Loaded file is not what it looks like | a file `fxmanifest.lua` loads that is hidden (starts with a dot), loaded as a script without a script extension, named `.png` but full of text, named `.lua` but binary, or packed on one very long line |
+
+To silence a finding you have checked, add `-- oglint-ignore` to the line (for file name findings, the line in `fxmanifest.lua` that loads the file), or list the files in `oglint.ignoreFiles`. In `.js` files use `// oglint-ignore`.
+
 ![Whole server scan report](report.jpg)
 
 ## How to use it
@@ -36,7 +51,7 @@ It understands QBCore, Qbox, ESX and ox (`lib.callback`), follows values through
 3. Click **Fix** above the underlined line to repair it in one click, or press `Alt+Enter` on the line.
 4. Run **OG Lint: Scan whole server** from the Command Palette (`Ctrl+Shift+P`), or click the shield in the status bar, to check every resource at once. Click a finding in the report to jump to it.
 
-Only files listed as `server_script` or `shared_script` in `fxmanifest.lua` are checked. Client files are skipped.
+Only files listed as `server_script` or `shared_script` in `fxmanifest.lua` are checked for event problems and suspicious code. Client files are skipped. File name checks cover the whole resource folder, and open `fxmanifest.lua` files are checked as you type.
 
 ## One-click fixes
 
@@ -55,6 +70,8 @@ A **Fix** and an **Ignore** button appear above every problem line. The same fix
 | `oglint.showFixButtons` | `true` | Show Fix and Ignore buttons above problem lines |
 | `oglint.lintUnlistedFiles` | `false` | Also check Lua files no manifest lists |
 | `oglint.defaultMaxAmount` | `1000` | Upper limit used by the range fix |
+| `oglint.checkSuspiciousCode` | `true` | Run the suspicious code checks |
+| `oglint.ignoreFiles` | `[]` | Glob patterns the suspicious code checks skip, relative to the resource folder (`html/vendor/**`) or starting with the resource name (`my-resource/dist/server.js`) |
 
 ## Good to know
 
@@ -83,7 +100,7 @@ npm run build
 npm test
 ```
 
-`test/fixtures/vulnerable` holds one small Lua file per rule, and each must be flagged on the right line. `test/fixtures/safe` holds code that is written correctly (server-side prices, whitelists, placeholders, permission checks, `-- oglint-ignore`), and none of it may be flagged. Tests also run on every push through GitHub Actions.
+`test/fixtures/vulnerable` holds one small Lua file per rule, and each must be flagged on the right line. `test/fixtures/safe` holds code that is written correctly (server-side prices, whitelists, placeholders, permission checks, `-- oglint-ignore`), and none of it may be flagged. `test/fixtures/backdoor` does the same for the suspicious code checks with small examples written for the tests (they only call `print`, and their addresses use the unreachable `example.invalid`); lookalike file names are created in a temp folder while the tests run. Tests also run on every push through GitHub Actions.
 
 ## License
 

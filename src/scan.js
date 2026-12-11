@@ -1,7 +1,9 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { analyzeSource, parseManifest } = require('./analyzer');
+const { analyzeSource } = require('./analyzer');
+const { parseManifest, globToRx } = require('./common');
+const { checkResource } = require('./backdoor');
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'html', 'web', 'ui', 'nui', 'stream', 'dist', 'build', 'audio', 'sounds', 'images', 'img']);
 
@@ -15,10 +17,6 @@ function findResources(root, out = [], depth = 0) {
   return out;
 }
 
-function globToRx(g) {
-  const s = g.replace(/\\/g, '/').replace(/[.+^${}()|[\]]/g, '\\$&').replace(/\*\*\/?/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '(?:.*/)?');
-  return new RegExp('^' + s + '$', 'i');
-}
 function listFiles(dir, base = dir, out = []) {
   let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   for (const e of ents) {
@@ -38,17 +36,23 @@ function serverFilesOf(res) {
   return files.map(f => path.join(res.dir, f));
 }
 
-function scanResource(res) {
+// opts: { suspicious: bool (default true), ignoreFiles: [glob] }
+function scanResource(res, opts = {}) {
+  const suspicious = opts.suspicious !== false;
+  const name = path.basename(res.dir);
+  const ignoreRx = (opts.ignoreFiles || []).filter(Boolean).map(globToRx);
+  const ignoredFile = f => { const rel = path.relative(res.dir, f).replace(/\\/g, '/'); return ignoreRx.some(r => r.test(rel) || r.test(name + '/' + rel)); };
   const files = serverFilesOf(res);
   const texts = files.map(f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } });
   const netNames = new Set();
   for (const t of texts) for (const m of t.matchAll(/Register(?:Net|Server)Event\s*\(\s*['"]([^'"]+)['"]/g)) netNames.add(m[1]);
-  const results = files.map((f, i) => ({ file: f, ...analyzeSource(texts[i], f, { netNames }) }));
-  return { name: path.basename(res.dir), dir: res.dir, files: results };
+  const results = files.map((f, i) => ({ file: f, ...analyzeSource(texts[i], f, { netNames, suspicious: suspicious && !ignoredFile(f) }) }));
+  const extra = suspicious ? checkResource(res.dir, res.manifest, { ignoreFiles: opts.ignoreFiles, resourceName: name }) : [];
+  return { name, dir: res.dir, files: results, suspicious: extra };
 }
 
-function scanFolder(root) {
-  const resources = findResources(root).map(scanResource);
+function scanFolder(root, opts = {}) {
+  const resources = findResources(root).map(r => scanResource(r, opts));
   return { root, resources, when: new Date().toISOString() };
 }
 
@@ -57,11 +61,15 @@ module.exports = { scanFolder, scanResource, findResources, serverFilesOf };
 if (require.main === module) {
   const root = process.argv[2] || '.';
   const r = scanFolder(root);
-  let n = 0, h = 0, errs = 0;
-  for (const res of r.resources) for (const f of res.files) {
-    h += f.handlers.length;
-    if (f.error) { errs++; console.log('PARSE', path.relative(root, f.file), f.error); }
-    for (const x of f.findings) { n++; console.log(`${x.sev.toUpperCase().padEnd(7)} ${x.rule.padEnd(22)} ${path.relative(root, x.file)}:${x.line}  ${x.message}`); }
+  let n = 0, h = 0, errs = 0, b = 0;
+  const show = x => console.log(`${x.sev.toUpperCase().padEnd(7)} ${x.rule.padEnd(24)} ${path.relative(root, x.file)}:${x.line}  ${x.message}`);
+  for (const res of r.resources) {
+    for (const f of res.files) {
+      h += f.handlers.length;
+      if (f.error) { errs++; console.log('PARSE', path.relative(root, f.file), f.error); }
+      for (const x of f.findings) { n++; if (x.group === 'backdoor') b++; show(x); }
+    }
+    for (const x of res.suspicious) { n++; b++; show(x); }
   }
-  console.log(`\n${r.resources.length} resources, ${h} client-reachable handlers, ${n} findings, ${errs} parse errors`);
+  console.log(`\n${r.resources.length} resources, ${h} client-reachable handlers, ${n} findings (${b} suspicious code), ${errs} parse errors`);
 }

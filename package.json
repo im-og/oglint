@@ -1,8 +1,8 @@
 {
   "name": "oglint",
   "displayName": "OG Lint",
-  "description": "Static analysis for FiveM server-side Lua: checks event handlers for values that are not validated on the server.",
-  "version": "0.1.6",
+  "description": "Static analysis for FiveM server-side Lua: checks event handlers for values that are not validated on the server. Also detects suspicious remote code loading and lookalike file names.",
+  "version": "0.2.0",
   "publisher": "imog",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -67,6 +67,19 @@
           "type": "boolean",
           "default": true,
           "description": "Show Fix and Ignore buttons above each problem line."
+        },
+        "oglint.checkSuspiciousCode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also flag suspicious code: downloaded or hidden code that is run, shell calls, permission grants with no check, lookalike file names and files that are not what their name says."
+        },
+        "oglint.ignoreFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Glob patterns skipped by the suspicious code checks, relative to the resource folder (e.g. \"html/vendor/**\") or starting with the resource name (e.g. \"my-resource/dist/server.js\")."
         }
       }
     },
@@ -80,7 +93,7 @@
   },
   "scripts": {
     "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --minify --outfile=dist/extension.js",
-    "test": "node --test test/analyzer.test.js"
+    "test": "node --test test/analyzer.test.js test/backdoor.test.js"
   },
   "devDependencies": {
     "@types/vscode": "1.85",

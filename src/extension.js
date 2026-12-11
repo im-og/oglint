@@ -2,7 +2,9 @@
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
-const { analyzeSource, parseManifest, RULES } = require('./analyzer');
+const { analyzeSource, parseManifest } = require('./analyzer');
+const { globToRx } = require('./common');
+const { checkResource } = require('./backdoor');
 const { scanFolder } = require('./scan');
 const { renderReport } = require('./report');
 
@@ -51,10 +53,6 @@ function findResourceDir(file) {
   }
   return null;
 }
-function globToRx(g) {
-  const s = g.replace(/\\/g, '/').replace(/[.+^${}()|[\]]/g, '\\$&').replace(/\*\*\/?/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '(?:.*/)?');
-  return new RegExp('^' + s + '$', 'i');
-}
 function resourceInfo(dir) {
   if (resCache.has(dir)) return resCache.get(dir);
   const manPath = fs.existsSync(path.join(dir, 'fxmanifest.lua')) ? path.join(dir, 'fxmanifest.lua') : path.join(dir, '__resource.lua');
@@ -93,15 +91,36 @@ function sideOf(file) {
 }
 
 // ---------- linting ----------
+function suspiciousOpts() {
+  return { suspicious: cfg().get('checkSuspiciousCode', true), ignoreFiles: cfg().get('ignoreFiles', []) || [] };
+}
+function isIgnoredFile(file, dir) {
+  if (!dir) return false;
+  const rel = path.relative(dir, file).replace(/\\/g, '/'), name = path.basename(dir);
+  return (suspiciousOpts().ignoreFiles).some(g => { const rx = globToRx(g); return rx.test(rel) || rx.test(name + '/' + rel); });
+}
 function lintDocument(doc) {
   if (!cfg().get('enable', true)) { diags.delete(doc.uri); return; }
+  if (/^(fxmanifest|__resource)\.lua$/i.test(path.basename(doc.uri.fsPath))) return lintManifest(doc);
   let s;
   try { s = sideOf(doc.uri.fsPath); } catch { s = { side: 'unknown', info: null }; }
   if (s.side === 'client' || (s.side === 'unknown' && !cfg().get('lintUnlistedFiles', false))) { diags.delete(doc.uri); updateStatus(); return; }
-  const res = analyzeSource(doc.getText(), doc.uri.fsPath, { netNames: s.info ? s.info.netNames : [] });
+  const so = suspiciousOpts();
+  const res = analyzeSource(doc.getText(), doc.uri.fsPath, { netNames: s.info ? s.info.netNames : [], suspicious: so.suspicious && !isIgnoredFile(doc.uri.fsPath, s.info && s.info.dir) });
+  setDiagnostics(doc.uri, res.findings);
+}
+// fxmanifest.lua: lookalike names and misleading files it loads
+function lintManifest(doc) {
+  const so = suspiciousOpts();
+  if (!so.suspicious) { diags.delete(doc.uri); updateStatus(); return; }
+  const file = doc.uri.fsPath, dir = path.dirname(file);
+  let found = [];
+  try { found = checkResource(dir, file, { manifestText: doc.getText(), ignoreFiles: so.ignoreFiles }).filter(f => f.file === file); } catch { }
+  setDiagnostics(doc.uri, found);
+}
+function setDiagnostics(uri, findings) {
   const min = cfg().get('minimumSeverity', 'warning');
-  const list = res.findings.filter(f => min === 'warning' || f.sev === 'error').map(f => toDiagnostic(f));
-  diags.set(doc.uri, list);
+  diags.set(uri, findings.filter(f => min === 'warning' || f.sev === 'error').map(f => toDiagnostic(f)));
   lensEvent.fire();
   updateStatus();
 }
@@ -222,13 +241,17 @@ async function scanWorkspace() {
   const folders = vscode.workspace.workspaceFolders || [];
   if (!folders.length) { vscode.window.showWarningMessage('Open your server or resources folder first.'); return; }
   const report = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${NAME}: scanning server events` }, async () => {
-    const parts = folders.map(f => scanFolder(f.uri.fsPath));
+    const parts = folders.map(f => scanFolder(f.uri.fsPath, suspiciousOpts()));
     return { root: folders.map(f => f.uri.fsPath).join(' + '), resources: parts.flatMap(p => p.resources), when: new Date().toISOString() };
   });
   lastReport = report;
   // push results into Problems too
   const byFile = new Map();
-  for (const r of report.resources) for (const f of r.files) byFile.set(f.file, f.findings);
+  const addTo = (file, list) => { if (!byFile.has(file)) byFile.set(file, []); byFile.get(file).push(...list); };
+  for (const r of report.resources) {
+    for (const f of r.files) addTo(f.file, f.findings);
+    for (const x of r.suspicious || []) addTo(x.file, [x]);
+  }
   for (const [file, fs_] of byFile) diags.set(vscode.Uri.file(file), fs_.map(toDiagnostic));
   updateStatus();
   showReport(report);

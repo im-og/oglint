@@ -4,6 +4,8 @@
 // client-sent values into dangerous calls (money, items, jobs, commands, SQL, other players).
 
 const luaparse = require('luaparse');
+const { preprocess, toLatin1, calleeName, lastName, rootName, strVal, isFn, AUTH_RX, AUTH_CHAIN, walk, walkExpr, charCol, isIgnoredLine, parseManifest } = require('./common');
+const { SUSPICIOUS_RULES, suspiciousLua } = require('./backdoor');
 
 // ---------- rules ----------
 const RULES = {
@@ -18,42 +20,9 @@ const RULES = {
   'client-picks-entity': { sev: 'warning', title: 'Client picks which entity is deleted' },
   'unguarded-reward': { sev: 'warning', title: 'Free reward with no cost or cooldown' },
   'client-coords-check': { sev: 'warning', title: 'Distance check trusts client coords' },
+  ...SUSPICIOUS_RULES,
 };
 
-// ---------- helpers ----------
-function preprocess(src) {
-  // CfxLua extensions -> plain Lua, keeping line numbers.
-  let s = src.replace(/^﻿/, '');
-  s = s.replace(/`[^`\n]*`/g, m => '0'.padEnd(m.length, ' '));          // `hash`
-  s = s.replace(/\?\./g, '. ').replace(/\?\[/g, ' [');                  // safe navigation
-  s = s.replace(/<\s*(const|close)\s*>/g, m => ' '.repeat(m.length));  // attribs
-  // compound assignment  a.b += c  ->  a.b = a.b + c
-  s = s.replace(/([A-Za-z_][\w.\[\]'"]*)\s*(\+|-|\*|\/|\.\.|%|\^)=(?!=)/g, (m, lhs, op) => `${lhs} = ${lhs} ${op}`);
-  return s;
-}
-
-function toLatin1(str) { return Buffer.from(str, 'utf8').toString('latin1'); }
-
-function calleeName(node) {
-  // dotted name of a call base: QBCore.Functions.CreateCallback, exports.qb-inventory:AddItem
-  if (!node) return '';
-  switch (node.type) {
-    case 'Identifier': return node.name;
-    case 'MemberExpression': return calleeName(node.base) + node.indexer + node.identifier.name;
-    case 'IndexExpression': {
-      const b = calleeName(node.base);
-      if (node.index.type === 'StringLiteral') return b + '.' + strVal(node.index);
-      return b + '[]';
-    }
-    case 'CallExpression': return calleeName(node.base) + '()';
-    default: return '?';
-  }
-}
-function lastName(n) { const m = /([A-Za-z_]\w*)$/.exec(n); return m ? m[1] : ''; }
-function rootName(node) {
-  while (node && (node.type === 'MemberExpression' || node.type === 'IndexExpression' || node.type === 'CallExpression')) node = node.base;
-  return node && node.type === 'Identifier' ? node.name : null;
-}
 function chainKey(node) {
   // "data.amount" for member chains, identifier name for identifiers
   if (!node) return null;
@@ -62,13 +31,6 @@ function chainKey(node) {
   if (node.type === 'IndexExpression' && node.index.type === 'StringLiteral') { const b = chainKey(node.base); return b ? b + '.' + strVal(node.index) : null; }
   return null;
 }
-function strVal(n) {
-  if (!n) return null;
-  if (n.type !== 'StringLiteral') return null;
-  if (n.value != null) return n.value;
-  const r = n.raw; return r.replace(/^\[=*\[|\]=*\]$|^["']|["']$/g, '');
-}
-function isFn(n) { return n && n.type === 'FunctionDeclaration'; }
 
 // ---------- taint values ----------
 // A taint value: { o: Map<origin, Set<alias>>, bounded: bool, target: origin|null, entity: origin|null }
@@ -96,8 +58,6 @@ function withAlias(v, alias) {
 
 const TARGET_FNS = /^(GetPlayer|GetPlayerFromId|GetPlayerByCitizenId|GetPlayerFromIdentifier|GetPlayerPed|GetPlayerByPhone|getPlayer)$/;
 const ENTITY_FNS = /^(NetworkGetEntityFromNetworkId|NetToVeh|NetToPed|NetToObj|NetworkGetEntityFromNetworkId)$/;
-const AUTH_RX = /^(HasPermission|IsPlayerAceAllowed|IsAdmin|isAdmin|HasGroup|hasGroup|getGroup|GetPermission|GetPermissions|IsPrincipalAceAllowed|hasPermission|isStaff|IsStaff|CheckPermission|checkPermission)$/;
-const AUTH_CHAIN = /\.(job|gang)\.(name|isboss|grade|onduty|type)\b|\.PlayerData\.(job|gang|group)\b|\.(group|permission|perms)$/i;
 const DIST_RX = /dist|close|near|range|Distance/i;
 const STATIC_GLOBALS = /^(Config|math|string|table|sharedItems|QBShared|Lang|vector3|vector2|vector4|tonumber|tostring|type|pairs|ipairs|next|select|json|os|_|Shared|SharedItems)$/;
 const PLAYER_NAME = /^(x?player|ply|plr|src|source|xplayer|playerdata|pdata|char|character|user)$/i;
@@ -127,14 +87,8 @@ function analyzeSource(text, file, opts = {}) {
     return { findings, handlers: [], error: String(e.message || e) };
   }
 
-  const col = (line, byteCol) => {
-    const l = Buffer.from(lines[line - 1] || '', 'utf8');
-    return l.slice(0, byteCol).toString('utf8').length;
-  };
-  const ignored = line => {
-    const prev = lines[line - 2] || '', cur = lines[line - 1] || '';
-    return /oglint-ignore/.test(cur) || /oglint-ignore-next-line/.test(prev);
-  };
+  const col = (line, byteCol) => charCol(lines, line, byteCol);
+  const ignored = line => isIgnoredLine(lines, line);
 
   // pass 1: collect functions by name (file scope) and net-registered event names
   const funcs = new Map();
@@ -559,37 +513,16 @@ function analyzeSource(text, file, opts = {}) {
     return bad;
   }
 
-  return { findings, handlers, error: null };
-}
-
-// ---------- generic walkers ----------
-function walk(node, f) {
-  if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) { for (const n of node) walk(n, f); return; }
-  if (node.type) f(node);
-  for (const k in node) { if (k === 'loc' || k === 'range') continue; const v = node[k]; if (v && typeof v === 'object') walk(v, f); }
-}
-function walkExpr(node, f) {
-  if (!node || typeof node !== 'object') return;
-  if (node.type === 'MemberExpression' && node.identifier) node.identifier._member = true;
-  if (node.type === 'TableKeyString' && node.key) node.key._member = true;
-  if (node.type === 'FunctionDeclaration') return;
-  if (Array.isArray(node)) { for (const n of node) walkExpr(n, f); return; }
-  if (node.type) f(node);
-  for (const k in node) { if (k === 'loc' || k === 'range') continue; const v = node[k]; if (v && typeof v === 'object') walkExpr(v, f); }
-}
-
-// ---------- manifest ----------
-function parseManifest(text) {
-  const t = text.replace(/--\[(=*)\[[\s\S]*?\]\1\]/g, '').replace(/--[^\n]*/g, '');
-  const out = { server: [], shared: [], client: [] };
-  const rx = /\b(server_scripts?|shared_scripts?|client_scripts?)\s*(\{[^}]*\}|\(?\s*['"][^'"]+['"]\s*\)?)/g;
-  let m;
-  while ((m = rx.exec(t))) {
-    const kind = m[1].startsWith('server') ? 'server' : m[1].startsWith('shared') ? 'shared' : 'client';
-    for (const p of m[2].match(/['"]([^'"]+)['"]/g) || []) { const s = p.slice(1, -1); if (!s.startsWith('@')) out[kind].push(s); }
+  // suspicious code checks (remote code, obfuscated code, shell calls, unchecked permission grants)
+  if (opts.suspicious !== false) {
+    for (const f of suspiciousLua(ast, lines, file, { netNames })) {
+      // a shell call fed by client data is already reported as code-from-client
+      if (f.rule === 'shell-or-file-access' && findings.some(x => x.rule === 'code-from-client' && x.line === f.line)) continue;
+      findings.push(f);
+    }
   }
-  return out;
+
+  return { findings, handlers, error: null };
 }
 
 module.exports = { analyzeSource, parseManifest, RULES, preprocess };

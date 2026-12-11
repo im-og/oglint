@@ -14,6 +14,7 @@ const VERDICT = {
   'client-picks-entity': 'Some events let any player delete anything.',
   'metadata-from-client': 'Some player data is written straight from the client.',
 };
+const BACKDOOR_INTRO = 'Code that downloads or unpacks other code and runs it, starts programs, hands out rights or rewards to anyone, or hides behind a misleading file name. If you did not write it, check it, and remove it if you cannot explain it.';
 const ORDER = ['code-from-client', 'sql-unsafe', 'money-from-client', 'item-from-client', 'job-from-client', 'trigger-any-event', 'unguarded-reward', 'client-coords-check', 'client-picks-player', 'client-picks-entity', 'metadata-from-client'];
 
 function msgOf(x) {
@@ -31,34 +32,44 @@ function renderReport(report, opts = {}) {
     files++; handlers += f.handlers.length; if (f.encrypted) encrypted++;
     for (const x of f.findings) all.push({ ...x, resource: r.name, rel: path.relative(r.dir, x.file).replace(/\\/g, '/') });
   }
+  // file name and fxmanifest checks belong to the resource, not to one Lua file
+  for (const r of report.resources) for (const x of r.suspicious || []) all.push({ ...x, resource: r.name, rel: path.relative(r.dir, x.file).replace(/\\/g, '/') });
   // one entry per event + rule; extra sinks become "also at"
   const merged = [];
   for (const x of all) {
-    const m = merged.find(y => y.file === x.file && y.event === x.event && y.rule === x.rule);
+    // findings about a whole file (name, manifest entry) each name a different file: never merge them
+    const m = !x.target && merged.find(y => !y.target && y.file === x.file && y.event === x.event && y.rule === x.rule);
     if (m) { m.also.push(x.line); continue; }
     merged.push({ ...x, also: [] });
   }
   all.length = 0; all.push(...merged);
+  const sus = all.filter(x => x.group === 'backdoor'), evs = all.filter(x => x.group !== 'backdoor');
   const errors = all.filter(x => x.sev === 'error'), warns = all.filter(x => x.sev !== 'error');
-  const worst = ORDER.find(r => all.some(x => x.rule === r));
-  const verdict = worst ? VERDICT[worst] : 'No client event can be abused in the ways this scan knows about.';
-  const sub = all.length
-    ? `${errors.length} critical issue${errors.length === 1 ? '' : 's'} and ${warns.length} risk${warns.length === 1 ? '' : 's'} in ${handlers} events that players can trigger, across ${report.resources.length} resource${report.resources.length === 1 ? "" : "s"}.`
-    : `${handlers} events that players can trigger were checked across ${report.resources.length} resource${report.resources.length === 1 ? "" : "s"}.`;
+  const worst = ORDER.find(r => evs.some(x => x.rule === r));
+  const susRes = new Set(sus.map(x => x.resource)).size;
+  const verdict = sus.length ? `Possible backdoor code in ${susRes} resource${susRes === 1 ? '' : 's'}.`
+    : worst ? VERDICT[worst] : 'No client event can be abused in the ways this scan knows about.';
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const evE = evs.filter(x => x.sev === 'error').length, evW = evs.length - evE;
+  const sub = (evs.length
+    ? `${plural(evE, 'critical issue')} and ${plural(evW, 'risk')} in ${handlers} events that players can trigger, across ${plural(report.resources.length, 'resource')}.`
+    : `${handlers} events that players can trigger were checked across ${plural(report.resources.length, 'resource')}.`)
+    + (sus.length ? ` ${plural(sus.length, 'finding')} in the Backdoor section${worst ? '' : ', none in the events themselves'}.` : '');
 
   const byRes = new Map();
-  for (const x of all) { if (!byRes.has(x.resource)) byRes.set(x.resource, []); byRes.get(x.resource).push(x); }
+  for (const x of evs) { if (!byRes.has(x.resource)) byRes.set(x.resource, []); byRes.get(x.resource).push(x); }
   const resList = [...byRes.entries()].sort((a, b) => b[1].filter(x => x.sev === 'error').length - a[1].filter(x => x.sev === 'error').length || b[1].length - a[1].length);
 
   const item = x => {
-    const snip = opts.snippet ? opts.snippet(x.file, x.line) : [];
+    const snip = opts.snippet && !x.noSnippet ? opts.snippet(x.file, x.line) : [];
     const ind = Math.min(...snip.filter(l => l.t.trim()).map(l => /^\s*/.exec(l.t)[0].length), 99);
-    snip.forEach(l => { l.t = l.t.slice(ind); });
+    snip.forEach(l => { l.t = l.t.slice(ind); if (l.t.length > 240) l.t = l.t.slice(0, 240) + ' …'; });
     const code = snip.map(l => `<span class="ln${l.n === x.line ? ' hit' : ''}"><i>${l.n}</i>${esc(l.t)}</span>`).join('');
     const attrs = opts.interactive ? ` data-file="${esc(x.file)}" data-line="${x.line}" data-col="${x.col}" tabindex="0" role="button"` : '';
-    return `<li class="f ${x.sev}" data-sev="${x.sev}" data-text="${esc((x.event + ' ' + x.message + ' ' + x.resource + ' ' + x.rel).toLowerCase())}"${attrs}>
+    const bd = x.group === 'backdoor';
+    return `<li class="f ${x.sev}" data-sev="${x.sev}" data-group="${bd ? 'backdoor' : 'event'}" data-text="${esc((x.event + ' ' + x.message + ' ' + x.resource + ' ' + x.rel).toLowerCase())}"${attrs}>
       <div class="head"><span class="kind">${x.sev === 'error' ? 'Critical' : 'Risk'}</span><h3>${esc(x.title)}</h3><span class="where">${esc(x.rel)}:${x.line}</span></div>
-      <p class="ev">${esc(x.event)}</p>
+      <p class="ev">${esc(bd ? x.resource : x.event)}</p>
       <p class="msg">${esc(msgOf(x))}${x.also.length ? ` <span class="also">Same problem on line${x.also.length > 1 ? 's' : ''} ${x.also.join(', ')}.</span>` : ''}</p>
       ${code ? `<pre>${code}</pre>` : ''}
       <p class="fix"><b>Fix</b> ${esc(x.fix)}</p>
@@ -69,6 +80,10 @@ function renderReport(report, opts = {}) {
     const e = xs.filter(x => x.sev === 'error').length, w = xs.length - e;
     return `<section class="res"><h2>${esc(name)} <small>${e ? `${e} critical` : ''}${e && w ? ', ' : ''}${w ? `${w} risk${w > 1 ? 's' : ''}` : ''}</small></h2><ol>${xs.sort((a, b) => (a.sev === 'error' ? 0 : 1) - (b.sev === 'error' ? 0 : 1) || a.line - b.line).map(item).join('')}</ol></section>`;
   }).join('');
+
+  const sevRank = x => x.sev === 'error' ? 0 : 1;
+  const bdE = sus.filter(x => x.sev === 'error').length, bdW = sus.length - bdE;
+  const backdoor = sus.length ? `<section class="res bd"><h2>Backdoor <small>${bdE ? `${bdE} critical` : ''}${bdE && bdW ? ', ' : ''}${bdW ? `${bdW} risk${bdW > 1 ? 's' : ''}` : ''}</small></h2><p class="intro">${esc(BACKDOOR_INTRO)}</p><ol>${sus.sort((a, b) => sevRank(a) - sevRank(b) || a.resource.localeCompare(b.resource) || a.rel.localeCompare(b.rel) || a.line - b.line).map(item).join('')}</ol></section>` : '';
 
   const nonce = opts.nonce || '';
   const csp = opts.interactive ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">` : '';
@@ -117,21 +132,24 @@ pre{margin:0 0 10px;padding:10px 0;background:#0a0a0a;border:1px solid #1a1a1a;o
 .fix{margin:0;color:var(--paper);opacity:.9;max-width:72ch}
 .fix b{color:var(--bone);font-weight:600;margin-right:6px}
 .empty{color:var(--dim)}
+.bd{border:1px solid var(--wine);padding:18px 18px 4px;background:#0b0304}
+.bd h2{color:var(--blood)}
+.intro{margin:0 0 16px;color:var(--paper);opacity:.8;max-width:72ch}
 .hide{display:none}
 footer{margin-top:64px;color:var(--dim);font-size:13px;max-width:70ch}
 @media (max-width:640px){.wrap{padding:28px 18px 64px}.where{margin-left:0;width:100%}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body><div class="wrap">
 <div class="brand"><span><b>OG</b> Lint</span><span>Server event safety scan</span></div>
-<h1${worst ? '' : ' class="clean"'}>${esc(verdict)}</h1>
+<h1${worst || sus.length ? '' : ' class="clean"'}>${esc(verdict)}</h1>
 <p class="sub">${esc(sub)}</p>
 <p class="meta">${esc(date)}${encrypted ? `. ${encrypted} escrow-encrypted file${encrypted > 1 ? 's' : ''} could not be read.` : ''}</p>
 ${all.length ? `<div class="bar" role="toolbar">
-<button data-f="all" aria-pressed="true">All ${all.length}</button><button data-f="error" aria-pressed="false">Critical ${errors.length}</button><button data-f="warning" aria-pressed="false">Risks ${warns.length}</button>
+<button data-f="all" aria-pressed="true">All ${all.length}</button><button data-f="error" aria-pressed="false">Critical ${errors.length}</button><button data-f="warning" aria-pressed="false">Risks ${warns.length}</button>${sus.length ? `<button data-f="backdoor" aria-pressed="false">Backdoor ${sus.length}</button>` : ''}
 <input type="search" placeholder="Filter by event, resource or file" aria-label="Filter findings">
 ${opts.interactive ? '<span class="act"><button data-a="rescan">Scan again</button> <button data-a="save">Save as HTML</button></span>' : ''}
-</div>${groups}` : '<p class="empty">Nothing to fix. Keep validating every value that comes from a client event.</p>'}
-<footer>OG Lint follows values sent by players through RegisterNetEvent handlers and server callbacks into money, items, jobs, SQL, commands and other players. It reads code, it does not run it, so treat each finding as a lead to check, and a clean scan as a good sign rather than a guarantee.</footer>
+</div>${backdoor}${groups}` :'<p class="empty">Nothing to fix. Keep validating every value that comes from a client event.</p>'}
+<footer>OG Lint follows values sent by players through RegisterNetEvent handlers and server callbacks into money, items, jobs, SQL, commands and other players. The Backdoor section lists code that runs downloaded or hidden code, starts programs, gives rights or rewards with no permission check, or uses misleading file names. It reads code, it does not run it, so treat each finding as a lead to check, and a clean scan as a good sign rather than a guarantee.</footer>
 </div>
 <script${nonce ? ` nonce="${nonce}"` : ''}>
 (function(){
@@ -139,7 +157,7 @@ ${opts.interactive ? '<span class="act"><button data-a="rescan">Scan again</butt
   var mode = 'all', q = '';
   function apply(){
     document.querySelectorAll('.f').forEach(function(el){
-      var ok = (mode === 'all' || el.dataset.sev === mode) && (!q || el.dataset.text.indexOf(q) >= 0);
+      var ok = (mode === 'all' || el.dataset.sev === mode || el.dataset.group === mode) &&(!q || el.dataset.text.indexOf(q) >= 0);
       el.classList.toggle('hide', !ok);
     });
     document.querySelectorAll('.res').forEach(function(s){ s.classList.toggle('hide', !s.querySelector('.f:not(.hide)')); });
